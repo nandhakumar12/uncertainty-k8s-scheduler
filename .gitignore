@@ -11,3 +11,6 @@ terraform/.terraform/
 terraform/*.tfstate*
 terraform/tfplan
 terraform/*.pem
+terraform-cluster-b/.terraform/
+terraform-cluster-b/*.tfstate*
+terraform-cluster-b/tfplan
