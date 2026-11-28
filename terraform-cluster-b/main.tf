@@ -55,15 +55,23 @@ data "aws_ami" "ubuntu" {
   }
 }
 
-data "aws_vpc" "existing" {
+data "aws_instance" "cluster_a_cp" {
   filter {
     name   = "tag:Name"
-    values = ["uks-research-vpc"]
+    values = ["uks-control-plane"]
+  }
+  filter {
+    name   = "instance-state-name"
+    values = ["running"]
   }
 }
 
+data "aws_subnet" "cp_subnet" {
+  id = data.aws_instance.cluster_a_cp.subnet_id
+}
+
 data "aws_subnet" "public_b" {
-  vpc_id = data.aws_vpc.existing.id
+  vpc_id = data.aws_subnet.cp_subnet.vpc_id
   filter {
     name   = "tag:Name"
     values = ["uks-public-subnet-2"]
@@ -71,12 +79,12 @@ data "aws_subnet" "public_b" {
 }
 
 data "aws_security_group" "cp_sg" {
-  vpc_id = data.aws_vpc.existing.id
+  vpc_id = data.aws_subnet.cp_subnet.vpc_id
   name   = "uks-control-plane-sg"
 }
 
 data "aws_security_group" "wasm_sg" {
-  vpc_id = data.aws_vpc.existing.id
+  vpc_id = data.aws_subnet.cp_subnet.vpc_id
   name   = "uks-wasm-worker-sg"
 }
 
