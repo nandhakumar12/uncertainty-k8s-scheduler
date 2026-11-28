@@ -18,7 +18,7 @@ resource "aws_eip_association" "uks_cluster_b_eip_assoc" {
 
 resource "aws_instance" "uks_cluster_b_control_plane" {
   count                  = var.enable_multi_cluster ? 1 : 0
-  ami                    = var.ami_id
+  ami                    = data.aws_ami.ubuntu.id
   instance_type          = var.cluster_b_instance_type
   subnet_id              = aws_subnet.uks_public_subnet[1].id
   vpc_security_group_ids = [aws_security_group.uks_control_plane_sg.id]
@@ -43,7 +43,7 @@ resource "aws_instance" "uks_cluster_b_control_plane" {
 
 resource "aws_instance" "uks_cluster_b_wasm_worker" {
   count                  = var.enable_multi_cluster ? 1 : 0
-  ami                    = var.ami_id
+  ami                    = data.aws_ami.ubuntu.id
   instance_type          = var.cluster_b_instance_type
   subnet_id              = aws_subnet.uks_public_subnet[1].id
   vpc_security_group_ids = [aws_security_group.uks_wasm_worker_sg.id]
