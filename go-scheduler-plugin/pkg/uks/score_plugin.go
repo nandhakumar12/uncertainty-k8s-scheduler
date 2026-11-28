@@ -106,7 +106,7 @@ func (p *Plugin) getConn() (*grpc.ClientConn, error) {
 }
 
 // PreScore performs a single asynchronous-bounded gRPC call to fetch BNN (mu, sigma) per pod
-func (p *Plugin) PreScore(ctx context.Context, state *framework.CycleState, pod *v1.Pod, _ []*framework.NodeInfo) *framework.Status {
+func (p *Plugin) PreScore(ctx context.Context, state *framework.CycleState, pod *v1.Pod, _ []*v1.Node) *framework.Status {
 	var cpuCores, memBytes float64
 	for _, c := range pod.Spec.Containers {
 		if req := c.Resources.Requests; req != nil {
