@@ -1,0 +1,96 @@
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: wasmedge
+handler: wasmedge
+scheduling:
+  nodeSelector:
+    kubernetes.io/runtime-wasm: "true"
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: uks-wasm-hello-world
+  namespace: uks-research
+  labels:
+    app: uks-wasm-hello-world
+    runtime: "wasm"
+    phase: "2-wasm"
+spec:
+  runtimeClassName: wasmedge
+  restartPolicy: Never
+  containers:
+    - name: wasm-hello
+      image: wasmedge/example-wasi:latest
+      resources:
+        requests:
+          cpu: "50m"
+          memory: "32Mi"
+        limits:
+          cpu: "100m"
+          memory: "64Mi"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: uks-wasm-microservice-workload
+  namespace: uks-research
+  labels:
+    app: uks-wasm-microservice-workload
+    runtime: "wasm"
+    workload-type: "deterministic"
+    phase: "2-wasm"
+spec:
+  replicas: 5
+  selector:
+    matchLabels:
+      app: uks-wasm-microservice-workload
+  template:
+    metadata:
+      labels:
+        app: uks-wasm-microservice-workload
+        runtime: "wasm"
+        workload-type: "deterministic"
+    spec:
+      runtimeClassName: wasmedge
+      nodeSelector:
+        kubernetes.io/runtime-wasm: "true"
+      containers:
+        - name: wasm-worker
+          image: wasmedge/example-wasi:latest
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "32Mi"
+            limits:
+              cpu: "100m"
+              memory: "64Mi"
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: uks-hybrid-comparison-observer
+  namespace: uks-research
+  labels:
+    phase: "2-wasm"
+    purpose: "hybrid-comparison"
+spec:
+  template:
+    metadata:
+      labels:
+        job: uks-hybrid-comparison-observer
+    spec:
+      serviceAccountName: uks-observer-sa
+      restartPolicy: Never
+      containers:
+        - name: observer
+          image: bitnami/kubectl:1.29
+          command:
+            - /bin/sh
+            - -c
+            - |
+              echo "=== Hybrid Placement Status ==="
+              date
+              kubectl get nodes --show-labels | grep -E "(NAME|wasm|runtime)"
+              kubectl get runtimeclass
+              kubectl get pods -n uks-research -o wide -L runtime,workload-type

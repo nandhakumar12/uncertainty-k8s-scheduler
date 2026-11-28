@@ -48,11 +48,13 @@ class UncertaintyAwareScheduler(BaseScheduler):
     # Proposed scheduler using Bayesian Neural Network runtime and uncertainty predictions.
     # Phase 1 filters nodes capable of absorbing worst-case memory bursts.
     # Phase 2 scores candidates using headroom reward, burst deficit penalty, and co-location risk.
-    def __init__(self, alpha=1.0, beta=2.5, gamma=0.8, burst_k=3.5):
-        self.alpha = alpha      # weight for free resources
-        self.beta = beta        # penalty when burst exceeds free memory
-        self.gamma = gamma      # penalty for stacking uncertain jobs together
-        self.burst_k = burst_k  # confidence multiplier for BNN predictive uncertainty
+    def __init__(self, alpha=1.0, beta=2.5, gamma=0.8, burst_k=3.5, tier_sigma_budget=12.0):
+        self.alpha = alpha                    # weight for free resources
+        self.beta = beta                      # penalty when burst exceeds free memory
+        self.gamma = gamma                    # penalty for stacking uncertain jobs together
+        self.burst_k = burst_k                # confidence multiplier for BNN predictive uncertainty
+        self.tier_sigma_budget = tier_sigma_budget  # max aggregate sigma per cluster tier
+        self.budget_redirects = 0             # count of cross-tier redirects due to budget
 
     def _score_node(self, free_mb, mu, sigma):
         # Standalone scoring for the live scheduler daemon (no Node object needed)
@@ -69,13 +71,25 @@ class UncertaintyAwareScheduler(BaseScheduler):
         mu, sigma = bnn_predictor.predict(job)
         burst_safety_buffer = self.burst_k * sigma
 
+        # Phase 0 (Cross-Cluster Uncertainty Budget): redirect workloads away from
+        # cluster tiers whose aggregate running uncertainty exceeds tier_sigma_budget.
+        fittable_nodes = [n for n in nodes if n.can_fit(job.cpu_req, job.mem_req)]
+        if self.tier_sigma_budget is not None and fittable_nodes:
+            tier_risk = {}
+            for node in nodes:
+                tier_risk[node.tier] = tier_risk.get(node.tier, 0.0) + node.get_colocation_risk()
+            within_budget = [n for n in fittable_nodes if tier_risk[n.tier] <= self.tier_sigma_budget]
+            if within_budget:
+                if len(within_budget) < len(fittable_nodes):
+                    self.budget_redirects += 1
+                fittable_nodes = within_budget
+
         # Phase 1: separate nodes that safely absorb the burst from the rest
         candidate_nodes = []
-        for node in nodes:
-            if node.can_fit(job.cpu_req, job.mem_req):
-                free_mem = node.mem - node.mem_used
-                has_safety_buffer = (free_mem >= (job.mem_req + burst_safety_buffer))
-                candidate_nodes.append((node, has_safety_buffer))
+        for node in fittable_nodes:
+            free_mem = node.mem - node.mem_used
+            has_safety_buffer = (free_mem >= (job.mem_req + burst_safety_buffer))
+            candidate_nodes.append((node, has_safety_buffer))
 
         safe_candidates = [n for n, is_safe in candidate_nodes if is_safe]
         eligible_nodes = safe_candidates if safe_candidates else [n for n, _ in candidate_nodes]

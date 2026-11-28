@@ -1,3 +1,4 @@
+import time
 import simpy
 import numpy as np
 from src.bnn_model import BayesianSchedulerPredictor
@@ -74,6 +75,9 @@ class KubernetesSimulator:
         self.oom_kills = 0
         self.pending_rejections = 0
         self.completion_latencies = []
+        self.cpu_utilization_samples = []
+        self.mem_utilization_samples = []
+        self.scheduling_latencies_ms = []
 
     def run_job(self, job, node):
         # Runs a single job: allocates node, models memory burst, checks for OOMKill
@@ -107,6 +111,29 @@ class KubernetesSimulator:
         self.jobs_completed += 1
         self.completion_latencies.append(self.env.now - start_time)
 
+    def _record_utilization(self):
+        # Snapshots cluster-wide CPU and memory utilization percentages at job arrival
+        total_cpu = sum(n.cpu for n in self.nodes)
+        used_cpu = sum(n.cpu_used for n in self.nodes)
+        total_mem = sum(n.mem for n in self.nodes)
+        used_mem = sum(n.mem_used for n in self.nodes)
+        if total_cpu > 0:
+            self.cpu_utilization_samples.append((used_cpu / total_cpu) * 100.0)
+        if total_mem > 0:
+            self.mem_utilization_samples.append((used_mem / total_mem) * 100.0)
+
+    def get_avg_cpu_utilization(self):
+        return float(np.mean(self.cpu_utilization_samples)) if self.cpu_utilization_samples else 0.0
+
+    def get_avg_mem_utilization(self):
+        return float(np.mean(self.mem_utilization_samples)) if self.mem_utilization_samples else 0.0
+
+    def get_avg_scheduling_latency_ms(self):
+        return float(np.mean(self.scheduling_latencies_ms)) if self.scheduling_latencies_ms else 0.0
+
+    def get_p95_scheduling_latency_ms(self):
+        return float(np.percentile(self.scheduling_latencies_ms, 95)) if self.scheduling_latencies_ms else 0.0
+
     def job_arrival_process(self, total_jobs_to_run):
         # Generates jobs at Poisson intervals and hands them to the scheduler
         while self.total_jobs < total_jobs_to_run:
@@ -117,7 +144,10 @@ class KubernetesSimulator:
             job.predicted_mu = mu
             job.assigned_sigma = sigma
 
+            self._record_utilization()
+            t_start = time.perf_counter()
             selected_node = self.scheduler.schedule(job, self.nodes, self.bnn)
+            self.scheduling_latencies_ms.append((time.perf_counter() - t_start) * 1000.0)
 
             if selected_node:
                 self.env.process(self.run_job(job, selected_node))

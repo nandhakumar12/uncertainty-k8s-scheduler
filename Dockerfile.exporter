@@ -1,0 +1,9 @@
+FROM python:3.9-slim
+
+WORKDIR /app
+RUN pip install --no-cache-dir prometheus_client
+
+COPY src/wasm_metrics_exporter.py ./wasm_metrics_exporter.py
+
+EXPOSE 9108
+CMD ["python", "wasm_metrics_exporter.py"]

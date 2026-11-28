@@ -1,0 +1,205 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{tikz}
+\usepackage{float}
+\usepackage{pdfpages}
+\usepackage{array}
+\usetikzlibrary{positioning, arrows.meta, calc, fit}
+
+% Improve line wrapping in narrow two-column layout
+\sloppy
+
+\begin{document}
+
+% Uncomment after uploading cover_sheet.pdf to Overleaf
+% \includepdf[pages=-]{cover_sheet.pdf}
+
+\title{Configuration Manual: Uncertainty-Aware Kubernetes Scheduler Setup Guide}
+
+\author{Nandhakumar Thangaraju\\
+StudentId: 25126067\\
+MSc in Cloud Computing\\
+National College of Ireland, Dublin, IRELAND\\
+Email: \href{mailto:x25126067@student.ncirl.ie}{x25126067@student.ncirl.ie}\\
+URL: \url{https://www.ncirl.ie}\\
+Repository: \url{https://github.com/nandhakumar12/uncertainty-k8s-scheduler}
+}
+
+\maketitle
+
+\begin{abstract}
+This configuration manual provides step-by-step instructions to provision, configure, and verify the Uncertainty-Aware Kubernetes Scheduler (UKS) environment on AWS. It covers local tool requirements, AWS Academy Learner Lab settings, Terraform network and EC2 setup, Kubernetes cluster bootstrapping, Flannel pod networking, Wasm node labelling, BNN scheduler container deployment, RBAC permissions, workload submission, and common troubleshooting steps.
+\end{abstract}
+
+\section{Prerequisites and Local Tools}
+Before starting the deployment, make sure the following tools and accounts are ready on the local machine:
+
+\begin{table}[H]
+\centering
+\caption{Required Local Software and Accounts}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{|p{2.2cm}|p{1.6cm}|p{3.6cm}|}
+\hline
+\textbf{Component} & \textbf{Version} & \textbf{Purpose} \\ \hline
+Python & 3.9+ & Runs simulation and Excel export \\ \hline
+Terraform & 1.5+ & Provisions AWS resources \\ \hline
+AWS CLI / CloudShell & v2 & Manages AWS lab session \\ \hline
+Git & 2.30+ & Clones project from GitHub \\ \hline
+AWS Academy Lab & \textit{us-east-1} & Provides temporary EC2 lab account \\ \hline
+\end{tabular}
+\end{table}
+
+On the local Python environment, install the required packages (\textit{simpy}, \textit{numpy}, \textit{pandas}, \textit{matplotlib}, \textit{scikit-learn}, and \textit{openpyxl}). In AWS Academy Learner Lab, start the lab, wait for the green indicator, and ensure the console region is set to \textbf{us-east-1 (N. Virginia)}.
+
+\section{AWS Infrastructure Configuration}
+Because AWS Academy blocks custom IAM role creation via Service Control Policies (SCP), configure all EC2 and S3 resources to use the pre-existing \textbf{LabRole} and \textbf{LabInstanceProfile}.
+
+\begin{enumerate}
+    \item \textbf{SSH Key Pair:} Create an EC2 key pair named \texttt{uks-research-keypair} and restrict its permissions to read-only for the owner. Alternatively, use EC2 Instance Connect directly from the AWS Console.
+    \item \textbf{VPC and Subnets:} Provision a single VPC (\texttt{10.0.0.0/16}) with two subnets across separate availability zones, an internet gateway, and a default route table for outbound internet access.
+    \item \textbf{Security Group Ports:} Open only the required ports shown in Table II.
+    \item \textbf{EC2 Instances:} Launch four Ubuntu 22.04 LTS instances (Canonical AMI owner \texttt{099720109477}) as listed in Table III. Ubuntu 22.04 is required because WasmEdge needs glibc 2.31 or newer.
+    \item \textbf{Storage and Registry:} Create one S3 bucket for trace artefacts and one ECR repository named \texttt{uks-scheduler-workloads}.
+\end{enumerate}
+
+\begin{table}[H]
+\centering
+\caption{Security Group Port Configuration}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{|p{1.5cm}|p{1.5cm}|p{4.4cm}|}
+\hline
+\textbf{Port} & \textbf{Protocol} & \textbf{Usage} \\ \hline
+22 & TCP & SSH and EC2 Instance Connect \\ \hline
+6443 & TCP & Kubernetes API server \\ \hline
+8472 & UDP & Flannel VXLAN pod overlay network \\ \hline
+10250 & TCP & Kubelet API communication \\ \hline
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{EC2 Cluster Instance Configuration}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{|p{2.3cm}|p{1.35cm}|c|p{2.5cm}|}
+\hline
+\textbf{Hostname} & \textbf{Size} & \textbf{RAM} & \textbf{Cluster Role} \\ \hline
+\texttt{uks-control-plane} & t3.medium & 4 GB & Control plane / UKS \\ \hline
+\texttt{uks-docker-worker-01} & t3.medium & 4 GB & Docker workloads \\ \hline
+\texttt{uks-docker-worker-02} & t3.medium & 4 GB & Docker workloads \\ \hline
+\texttt{uks-wasm-worker-01} & t3.small & 2 GB & Wasm workloads \\ \hline
+\end{tabular}
+\end{table}
+
+Run Terraform initialisation, plan, and apply inside the \texttt{terraform/} folder and note the four public IP addresses printed in the output.
+
+\section{Kubernetes Cluster Bootstrap}
+Connect to the control plane and each worker node using EC2 Instance Connect and apply the following host settings:
+
+\begin{enumerate}
+    \item \textbf{Disable Swap:} Turn off Linux swap and remove swap entries from the filesystem table on every node so \textit{kubelet} can start.
+    \item \textbf{Kernel Modules:} Load the \textit{overlay} and \textit{br\_netfilter} modules and save them in \texttt{/etc/modules-load.d/k8s.conf} so they reload after every AWS lab restart.
+    \item \textbf{Bridge Sysctl Settings:} Enable IPv4 forwarding and bridge iptables call settings under \texttt{/etc/sysctl.d/k8s.conf} and reload system settings.
+    \item \textbf{Configure containerd:} Generate the default \texttt{/etc/containerd/config.toml}, set \texttt{SystemdCgroup = true}, and restart the \textit{containerd} service.
+    \item \textbf{Install Kubernetes v1.29:} Add the Kubernetes v1.29 APT repository, install \textit{kubelet}, \textit{kubeadm}, and \textit{kubectl}, and place them on package hold.
+    \item \textbf{Initialise Master:} On the control plane, initialise the cluster with pod CIDR \texttt{10.244.0.0/16} and copy \texttt{/etc/kubernetes/admin.conf} to the user's \texttt{.kube/config} file.
+    \item \textbf{Join Workers:} Generate a join command on the control plane using \textit{kubeadm} and execute it on all three worker nodes.
+\end{enumerate}
+
+\section{Pod Networking and Wasm Node Labelling}
+Once all four nodes appear in the cluster list, configure networking and runtime separation:
+
+\begin{enumerate}
+    \item \textbf{Install Flannel CNI:} Apply the official Flannel manifest on the control plane. Confirm that one Flannel pod is running on every node inside the \texttt{kube-flannel} namespace.
+    \item \textbf{Label Wasm Worker:} Identify the Wasm node name from the node list (for example, \texttt{ip-10-0-2-64}) and attach the label \texttt{kubernetes.io/runtime-wasm=true}.
+    \item \textbf{Verify Node Readiness:} Check the node list with labels to confirm all four nodes report \textit{Ready} status and only the Wasm worker carries the Wasm runtime label.
+\end{enumerate}
+
+% Architecture diagram in TikZ for Overleaf compatibility
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    node distance=0.65cm and 0.4cm,
+    box/.style={draw, rounded corners, align=center, font=\scriptsize, minimum height=0.8cm, fill=blue!5},
+    worker/.style={draw, rounded corners, align=center, font=\scriptsize, minimum height=0.8cm, fill=green!7}
+]
+\node[box] (daemon) {\textbf{UKS Scheduler Container}\\(\texttt{uks-scheduler}, host network)};
+\node[box, below=0.5cm of daemon] (api) {\textbf{Control Plane API}\\(\texttt{uks-control-plane})};
+\node[worker, below left=0.65cm and 0.05cm of api] (dw1) {\textbf{Docker Worker 1}\\(t3.medium)};
+\node[worker, below right=0.65cm and 0.05cm of api] (dw2) {\textbf{Docker Worker 2}\\(t3.medium)};
+\node[worker, below=1.55cm of api] (wasm) {\textbf{Wasm Worker}\\(\texttt{runtime-wasm=true})};
+
+\draw[-{Stealth}] (daemon) -- node[right, font=\tiny] {RBAC / Binding API} (api);
+\draw[-{Stealth}] (api) -- (dw1);
+\draw[-{Stealth}] (api) -- (dw2);
+\draw[-{Stealth}] (api) -- (wasm);
+\end{tikzpicture}
+\caption{Configured Cluster and Scheduler Architecture}
+\end{figure}
+
+\section{BNN and Scheduler Configuration}
+Clone the project repository onto the control plane and review the scheduler parameters before building the container.
+
+\subsection{Dataset and BNN Settings}
+Because the trace CSV is excluded from Git tracking, generate the 5,000-row sample CSV (\texttt{data/google\_trace\_v3\_sample.csv}) before building the Docker image. On startup, the BNN trains on the first 3,000 rows using the settings in Table IV.
+
+\begin{table}[H]
+\centering
+\caption{BNN and UKS Scheduler Parameters}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{|p{3.0cm}|p{4.5cm}|}
+\hline
+\textbf{Parameter} & \textbf{Configured Value} \\ \hline
+Network Layers & 3 inputs $\rightarrow$ 64 $\rightarrow$ 32 $\rightarrow$ 1 (ReLU) \\ \hline
+Dropout / MC Passes & Rate 0.15 across 30 inference passes \\ \hline
+Optimiser & Adam (lr = 0.005, 35 epochs, batch 64) \\ \hline
+Scheduler Weights & $\alpha = 1.0$, $\beta = 2.5$, $\gamma = 0.8$ \\ \hline
+Safety Buffer Multiplier & $\text{burst\_k} = 3.5$ (buffer $= 3.5 \times \sigma$) \\ \hline
+Tier Uncertainty Budget & $\text{tier\_sigma\_budget} = 12.0$ (max $\sigma$ sum per tier) \\ \hline
+Custom Scheduler Name & \texttt{uks-scheduler} \\ \hline
+\end{tabular}
+\end{table}
+
+\section{Deploying the Scheduler and Workloads}
+Perform the following steps on the control plane to run the custom scheduler and test workloads:
+
+\begin{enumerate}
+    \item \textbf{Install Docker CE:} Install \textit{docker-ce} and \textit{docker-ce-cli} from Docker's repository (avoid Ubuntu's \textit{docker.io}, which conflicts with \textit{containerd.io}). Enable and start the Docker service.
+    \item \textbf{Generate Trace CSV and Build Image:} Run the dataset generator script using the container Python environment so \texttt{google\_trace\_v3\_sample.csv} is present inside \texttt{data/}, then build the image tagged \texttt{uks-scheduler:latest}.
+    \item \textbf{Start Scheduler Container:} Launch \texttt{uks-scheduler} in detached mode with restart policy \texttt{unless-stopped}, host networking, and the control plane \texttt{kubeconfig} mounted read-only into \texttt{/root/.kube/config}.
+    \item \textbf{Create Namespace and RBAC:} Create the \texttt{uks-research} namespace and apply the ServiceAccount, ClusterRole (read nodes/pods, create bindings), and ClusterRoleBinding from \texttt{k8s-manifests/uks-scheduler/}.
+    \item \textbf{Deploy Prometheus Wasm Telemetry:} Apply \texttt{k8s-manifests/monitoring/prometheus-wasm-daemonset.yaml} to run the custom Wasm/Docker exporter DaemonSet (\texttt{:9108}) and Prometheus Server (\texttt{NodePort 30090}).
+    \item \textbf{Optional Go ScorePlugin and gRPC Sidecar:} Build \texttt{Dockerfile.go-scheduler} and apply \texttt{k8s-manifests/go-scheduler/scheduler-deployment.yaml} to run the compiled Kubernetes Scheduler Framework plugin calling \texttt{grpc\_bnn\_server.py} on port \texttt{50051}.
+    \item \textbf{Submit Test Workloads:} Apply the Docker and Wasm workload manifests from \texttt{k8s-manifests/test-workloads/}. Every pod spec sets \texttt{schedulerName: uks-scheduler} so the default scheduler ignores them.
+\end{enumerate}
+
+\section{Verification and Troubleshooting}
+Confirm the configuration is working with three checks on the control plane:
+\begin{itemize}
+    \item \textbf{Node and CNI Check:} All four nodes show \textit{Ready} and all four Flannel pods show \textit{1/1 Running}.
+    \item \textbf{Scheduler Log Check:} Inspecting the \texttt{uks-scheduler} container logs confirms BNN training finished and shows separate $\mu$ and $\sigma$ predictions for Wasm versus Docker pods before binding.
+    \item \textbf{Workload Placement Check:} All test pods in \texttt{uks-research} reach \textit{Completed} status, with Wasm pods scheduled onto the Wasm-labelled node and Docker pods balanced across the Docker workers.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\caption{Configuration Troubleshooting Reference}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{|p{2.7cm}|p{4.8cm}|}
+\hline
+\textbf{Symptom} & \textbf{Configuration Fix} \\ \hline
+\textit{kubeadm} missing on worker & Install Kubernetes v1.29 packages manually and re-run join \\ \hline
+Pods stuck ContainerCreating & Apply Flannel CNI and save \textit{br\_netfilter} in \texttt{modules-load.d} \\ \hline
+\textit{SystemdCgroup} preflight error & Set \texttt{SystemdCgroup = true} in \texttt{config.toml} and restart \\ \hline
+\textit{docker.io} package conflict & Use \textit{docker-ce} and \textit{docker-ce-cli} instead of \textit{docker.io} \\ \hline
+Fixed $\sigma = 0.50$ in logs & Generate the trace CSV inside \texttt{data/} before Docker build \\ \hline
+\end{tabular}
+\end{table}
+
+\section{Multi-Cluster and Multi-Cloud Configuration}
+With \texttt{enable\_multi\_cluster = true} in \texttt{terraform/variables.tf}, Terraform provisions a second independent Kubernetes cluster (\texttt{uks-cluster-b-control-plane} and \texttt{uks-cluster-b-wasm-worker}) using pod CIDR \texttt{10.245.0.0/16}. Cross-cluster placement is managed using \texttt{federation\_controller.py} (replacing archived KubeFed alongside CNCF Karmada manifests in \texttt{k8s-manifests/multi-cluster/}) to enforce the aggregate $\sigma$ uncertainty budget across Cluster A (Cloud) and Cluster B (Edge Wasm). Because the UKS daemon and federation controller call standard Kubernetes API endpoints, additional worker nodes from Azure or GCP can also be joined using a new \textit{kubeadm} join token.
+
+\end{document}

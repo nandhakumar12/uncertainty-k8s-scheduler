@@ -1,0 +1,35 @@
+# CNCF Karmada Multi-Cluster Federation Policy (Official Successor to Archived KubeFed)
+# Propagates hybrid Docker/Wasm workloads across Cluster A (Cloud) and Cluster B (Edge Wasm)
+apiVersion: policy.karmada.io/v1alpha1
+kind: PropagationPolicy
+metadata:
+  name: uks-hybrid-workload-policy
+  namespace: uks-research
+spec:
+  resourceSelectors:
+    - apiVersion: batch/v1
+      kind: Job
+      name: docker-job-high-mem
+    - apiVersion: batch/v1
+      kind: Job
+      name: wasm-job-lightweight
+  placement:
+    clusterAffinity:
+      clusterNames:
+        - uks-cluster-a-cloud
+        - uks-cluster-b-edge
+    replicaScheduling:
+      replicaDivisionPreference: Weighted
+      replicaSchedulingType: Divided
+      weightPreference:
+        dynamicWeight: AvailableReplicas
+---
+apiVersion: cluster.karmada.io/v1alpha1
+kind: Cluster
+metadata:
+  name: uks-cluster-b-edge
+  labels:
+    tier: edge
+    runtime: wasmedge
+spec:
+  syncMode: Push

@@ -7,3 +7,7 @@ __pycache__/
 *.key
 results/*.png
 data/google_trace_v3_sample.csv
+terraform/.terraform/
+terraform/*.tfstate*
+terraform/tfplan
+terraform/*.pem

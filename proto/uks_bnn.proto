@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+package uks;
+
+option go_package = "github.com/nandhakumar12/uncertainty-k8s-scheduler/go-scheduler-plugin/pkg/uks/proto;uksproto";
+
+// BNN Uncertainty Inference Service consumed by the Go kube-scheduler ScorePlugin
+service UncertaintyPredictor {
+  rpc PredictUncertainty (WorkloadFeatures) returns (UncertaintyResponse);
+}
+
+message WorkloadFeatures {
+  string pod_name = 1;
+  string namespace = 2;
+  double cpu_req = 3;
+  double mem_req_gb = 4;
+  bool is_wasm = 5;
+}
+
+message UncertaintyResponse {
+  double predicted_mu = 1;
+  double predicted_sigma = 2;
+  double safety_buffer_gb = 3;
+  double inference_latency_ms = 4;
+}

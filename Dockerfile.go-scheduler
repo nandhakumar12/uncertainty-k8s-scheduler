@@ -1,0 +1,14 @@
+# Multi-stage build for the Go kube-scheduler ScorePlugin binary
+FROM golang:1.22-alpine AS builder
+
+WORKDIR /workspace
+COPY go-scheduler-plugin/go.mod ./go.mod
+COPY go-scheduler-plugin/main.go ./main.go
+COPY go-scheduler-plugin/pkg ./pkg
+
+RUN go mod tidy && CGO_ENABLED=0 GOOS=linux go build -o /uks-kube-scheduler .
+
+FROM gcr.io/distroless/static:nonroot
+COPY --from=builder /uks-kube-scheduler /usr/local/bin/uks-kube-scheduler
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/uks-kube-scheduler"]

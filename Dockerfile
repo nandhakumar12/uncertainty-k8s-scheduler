@@ -17,6 +17,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY src/ ./src/
 COPY data/ ./data/
 COPY scheduler_daemon.py .
+COPY grpc_bnn_server.py .
+COPY federation_controller.py .
 COPY run_experiments.py .
 COPY plot_results.py .
 

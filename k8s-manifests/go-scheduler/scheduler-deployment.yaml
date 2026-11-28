@@ -1,0 +1,98 @@
+# Go kube-scheduler ScorePlugin + Python gRPC BNN Inference Sidecar Deployment
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: uks-go-scheduler-config
+  namespace: kube-system
+data:
+  scheduler-config.yaml: |
+    apiVersion: kubescheduler.config.k8s.io/v1
+    kind: KubeSchedulerConfiguration
+    leaderElection:
+      leaderElect: false
+    profiles:
+      - schedulerName: uks-go-scheduler
+        plugins:
+          preScore:
+            enabled:
+              - name: UKSUncertaintyScore
+          score:
+            enabled:
+              - name: UKSUncertaintyScore
+                weight: 5
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: uks-go-scheduler
+  namespace: kube-system
+  labels:
+    component: uks-go-scheduler
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      component: uks-go-scheduler
+  template:
+    metadata:
+      labels:
+        component: uks-go-scheduler
+    spec:
+      serviceAccountName: uks-scheduler
+      tolerations:
+        - key: "node-role.kubernetes.io/control-plane"
+          operator: "Exists"
+          effect: "NoSchedule"
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      containers:
+        - name: kube-scheduler-plugin
+          image: 730335396069.dkr.ecr.us-east-1.amazonaws.com/uks-scheduler-workloads:go-plugin-latest
+          args:
+            - "--config=/etc/kubernetes/uks/scheduler-config.yaml"
+            - "--v=2"
+          env:
+            - name: UKS_BNN_GRPC_ADDR
+              value: "127.0.0.1:50051"
+          volumeMounts:
+            - name: config-vol
+              mountPath: /etc/kubernetes/uks
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+        - name: uks-bnn-grpc-server
+          image: 730335396069.dkr.ecr.us-east-1.amazonaws.com/uks-scheduler-workloads:latest
+          command: ["python", "grpc_bnn_server.py"]
+          ports:
+            - containerPort: 50051
+              name: grpc
+            - containerPort: 9109
+              name: metrics
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+      volumes:
+        - name: config-vol
+          configMap:
+            name: uks-go-scheduler-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: uks-go-scheduler
+  namespace: kube-system
+spec:
+  selector:
+    component: uks-go-scheduler
+  ports:
+    - name: grpc
+      port: 50051
+      targetPort: 50051
+    - name: metrics
+      port: 9109
+      targetPort: 9109
