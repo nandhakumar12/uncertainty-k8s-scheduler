@@ -1,0 +1,4 @@
+scheduler,total_jobs,completed,oom_kills,pending,failure_rate_pct,makespan_s,avg_cpu_util_pct,avg_mem_util_pct,mean_sched_latency_ms,p95_sched_latency_ms,budget_redirects
+Default Kube-Scheduler (LeastAllocated),1000,896,103,1,10.4,238.37,43.48,53.47,0.003,0.005,0
+Deterministic ML Scheduler (Point mu),1000,896,103,1,10.4,238.37,43.48,53.47,0.497,0.701,0
+Uncertainty-Aware Scheduler (Proposed UKS),1000,928,72,0,7.2,238.37,44.52,54.58,0.502,0.682,13
