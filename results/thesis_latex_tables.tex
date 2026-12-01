@@ -1,0 +1,141 @@
+% Preamble requirements: \usepackage[table]{xcolor}  \usepackage{array}
+% \definecolor{tblhead}{RGB}{236,240,245}
+% \renewcommand{\arraystretch}{1.35}
+
+\begin{table}[h]
+\centering
+\caption{Simulation Outcome Metrics and Evaluation Objectives}
+\small
+\begin{tabular}{|p{3.4cm}|c|p{8.8cm}|}
+\hline
+\rowcolor{tblhead}
+\textbf{Metric} & \textbf{Unit} & \textbf{Operational Definition} \\
+\hline
+\textbf{Jobs Completed} & Count & Workloads admitted and executed cleanly to completion without OOMKill out of 1,000 arrivals. \\
+\hline
+\textbf{OOMKill Count} & Count & Admitted workloads terminated because runtime burst RAM exceeded physical node memory. \\
+\hline
+\textbf{Pending \& Fail Rate} & Count / \% & Unfit admissions plus OOMKills divided by total jobs: $((\mathrm{oom\_kills} + \mathrm{pending\_rejections}) / 1000) \times 100$. \\
+\hline
+\textbf{CPU / Mem Util \& Lat} & \% / ms & Mean sampled cluster CPU/memory utilisation, stream makespan (s), and per-job decision latency (ms). \\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Implemented Repository Modules and Functional Responsibilities}
+\small
+\begin{tabular}{|p{5.2cm}|c|p{7.4cm}|}
+\hline
+\rowcolor{tblhead}
+\textbf{Module Path} & \textbf{Language / Tool} & \textbf{Core Implementation Role} \\
+\hline
+\texttt{src/bnn\_model.py} & Python / NumPy & $3 \rightarrow 64 \rightarrow 32 \rightarrow 1$ MLP trained via Adam (35 epochs) + 30 MC Dropout passes. \\
+\hline
+\texttt{src/data\_loader.py} & Python / Pandas & Streams \texttt{google\_trace\_v3\_sample.csv} workloads and training matrices. \\
+\hline
+\texttt{data/generate\_trace\_dataset.py} & Python & Synthesises 5,000 hybrid Docker (lognormal) + Wasm (normal) records. \\
+\hline
+\texttt{src/schedulers.py} & Python & Implements Default, DeterministicML, and 2-phase UKS policies. \\
+\hline
+\texttt{src/simulator.py} \& \texttt{run\_experiments.py} & Python / SimPy & 5-node cluster engine + 1,000-job comparative benchmark driver. \\
+\hline
+\texttt{go-scheduler-plugin/pkg/uks/score\_plugin.go} & Go v1.29 & Kube-scheduler \texttt{PreScore}/\texttt{Score}/\texttt{NormalizeScore} plugin + gRPC client. \\
+\hline
+\texttt{grpc\_bnn\_server.py} & Python / gRPC & Sidecar serving \texttt{PredictUncertainty} (\texttt{:50051}) + summary metrics (\texttt{:9109}). \\
+\hline
+\texttt{scheduler\_daemon.py} & Python / K8s API & Standalone Binding-API scheduler daemon used for 14-pod batch verification. \\
+\hline
+\texttt{src/wasm\_metrics\_exporter.py} & Python / \texttt{/proc} & DaemonSet reading \texttt{/proc/<pid>/statm} for Wasm RSS \& cold starts (\texttt{:9108}). \\
+\hline
+\texttt{federation\_controller.py} & Python / K8s API & Monitors Cluster A \& Cluster B kubeconfigs against $12.0\sigma$ budget. \\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Provisioned Cluster A and Cluster B EC2 Inventory (\texttt{us-east-1})}
+\small
+\begin{tabular}{|p{3.9cm}|c|p{2.9cm}|p{5.1cm}|}
+\hline
+\rowcolor{tblhead}
+\textbf{Hostname} & \textbf{EC2 / RAM} & \textbf{Cluster / Runtime} & \textbf{Deployed Services} \\
+\hline
+\texttt{uks-control-plane} & t3.medium (4~GB) & Cluster A Master & K8s v1.29, Go+gRPC UKS, Python daemon, Prometheus \\
+\hline
+\texttt{uks-docker-worker-01} & t3.medium (4~GB) & Cluster A Docker & \texttt{containerd} + \texttt{runc}, \texttt{uks-wasm-exporter} DaemonSet \\
+\hline
+\texttt{uks-docker-worker-02} & t3.medium (4~GB) & Cluster A Docker & \texttt{containerd} + \texttt{runc}, \texttt{uks-wasm-exporter} DaemonSet \\
+\hline
+\texttt{uks-wasm-worker-01} & t3.small (2~GB) & Cluster A Wasm & WasmEdge 0.13.5, \texttt{runtime-wasm=true}, exporter \\
+\hline
+\texttt{uks-cluster-b-cp} & t3.small (2~GB) & Cluster B Master & Edge Federation Control Plane (\texttt{10.245.0.0/16}) \\
+\hline
+\texttt{uks-cluster-b-wasm-01} & t3.small (2~GB) & Cluster B Wasm & WasmEdge 0.13.5 Edge Worker (joined via S3 script) \\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Engineering Obstacles Resolved During Live Deployment}
+\small
+\begin{tabular}{|p{3.8cm}|p{5.2cm}|p{5.7cm}|}
+\hline
+\rowcolor{tblhead}
+\textbf{Engineering Issue} & \textbf{Diagnosed Root Cause} & \textbf{Verified Engineering Resolution} \\
+\hline
+\textbf{CloudShell disk full} & \texttt{\$HOME} 1~GB quota exhausted by AWS provider & Set \texttt{TF\_DATA\_DIR=/tmp/tfdata} in \texttt{/tmp} \\
+\hline
+\textbf{PyTorch DLL error} & Native C++ runtime missing \& 2.5~GB bloat & Rewrote MC Dropout BNN in pure NumPy \\
+\hline
+\textbf{Go mod / PreScore err} & Mismatched k8s transitive refs \& \texttt{[]*v1.Node} & Pinned 30 \texttt{v0.29.0} replaces in \texttt{go.mod} \\
+\hline
+\textbf{Go pods stuck Pending} & Missing StorageClass / ConfigMap RBAC & Bound persistentvolumes \& auth ConfigMap \\
+\hline
+\textbf{runwasi v0.4.0 error} & Upstream release layout shifted per-shim & Standardised on \texttt{containerd} + WasmEdge 0.13.5 \\
+\hline
+\textbf{Join JWS / apt clash} & Token typo \& \texttt{docker.io} vs \texttt{containerd.io} & Synced join script via S3; installed \texttt{docker-ce} \\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Comparative 1,000-Job Benchmark Outcomes (\texttt{run\_experiments.py}, seed=42)}
+\small
+\begin{tabular}{|l|r|r|r|r|r|r|r|r|}
+\hline
+\rowcolor{tblhead}
+\textbf{Scheduler} & \textbf{Comp} & \textbf{OOMs} & \textbf{Pend} & \textbf{Fail \%} & \textbf{Makespan} & \textbf{CPU \%} & \textbf{Mem \%} & \textbf{Lat (ms)} \\
+\hline
+\textbf{Default K8s (LeastAlloc)} & 896 & 103 & 1 & 10.40\% & 238.37s & 43.48\% & 53.47\% & 0.003 \\
+\hline
+\textbf{Deterministic ML (Point $\mu$)} & 896 & 103 & 1 & 10.40\% & 238.37s & 43.48\% & 53.47\% & 0.517 \\
+\hline
+\textbf{Proposed UKS ($\mu + \sigma$)} & \textbf{928} & \textbf{72} & \textbf{0} & \textbf{7.20\%} & \textbf{238.37s} & \textbf{44.52\%} & \textbf{54.58\%} & \textbf{0.525} \\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Verified Live AWS Two-Cluster Experimental Outcomes}
+\small
+\begin{tabular}{|p{4.1cm}|p{4.3cm}|p{6.2cm}|}
+\hline
+\rowcolor{tblhead}
+\textbf{Live Use Case} & \textbf{Measured Cloud Outcome} & \textbf{Verified Telemetry \& Scheduling Signal} \\
+\hline
+\textbf{Python UKS Batch Daemon} & 14 / 14 Test Pods Completed & Docker jobs logged $\sigma=1.54$--$2.87$; Wasm jobs logged $\sigma=0.61$--$0.73$. \\
+\hline
+\textbf{Go \texttt{ScorePlugin} + gRPC} & Pod \texttt{uks-go-test-pod-2} Completed & Bound \texttt{uks-docker-worker-2d69} (\texttt{evaluatedNodes=4}, \texttt{feasible=3}); 2.29~ms (\texttt{:9109}). \\
+\hline
+\textbf{Prometheus + \texttt{/proc} DaemonSet} & 4 / 4 Node Exporters Running & NodePort \texttt{:30090} \& \texttt{:9108} exposing real-time \texttt{wasmedge} RSS \& cold starts. \\
+\hline
+\textbf{Federation Budget Audit} & Cluster A \& B Inspected Live & \texttt{cluster-a-cloud} $\sigma_{\mathrm{load}}=22.94/12.0$ (over); \texttt{cluster-b-edge} $\sigma_{\mathrm{load}}=9.80/12.0$. \\
+\hline
+\end{tabular}
+\end{table}
